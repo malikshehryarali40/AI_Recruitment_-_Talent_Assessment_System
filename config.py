@@ -14,7 +14,7 @@ REPORT_DIR = OUTPUT_DIR / "reports"
 PROFILE_DIR = OUTPUT_DIR / "candidate_profiles"
 
 # Gemini configuration
-DEFAULT_GEMINI_MODEL = "gemini/gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini/gemini-3.5-flash-lite"
 
 
 def get_gemini_api_key() -> str | None:
