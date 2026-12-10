@@ -2,6 +2,8 @@
 
 A Streamlit application that uses CrewAI and Google's Gemini model to analyze a job description and multiple candidate resumes (PDF/DOCX), then prepare an evidence-based recruitment assessment report for human review.
 
+**Live App:** [AI Recruitment & Talent Assessment System](https://airecruitment-talentassessmentsystem-vmegfs8nzaqpenn94nyth9.streamlit.app/)
+
 ## Features
 - Upload one job description in PDF or DOCX format.
 - Upload one or more candidate resumes in PDF or DOCX format.
