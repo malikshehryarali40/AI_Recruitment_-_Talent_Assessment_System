@@ -1,4 +1,4 @@
-crewai>=0.100.0
+crewai[google-genai]>=0.100.0
 litellm>=1.60.0
 google-genai>=1.0.0
 streamlit>=1.40.0
