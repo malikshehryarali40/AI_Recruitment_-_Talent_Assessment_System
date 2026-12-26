@@ -5,7 +5,7 @@ def create_agents(llm):
 
     common = {
         "llm": llm,
-        "verbose": True
+        "verbose": False
     }
 
     # Level 0: Chief Supervisor

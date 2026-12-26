@@ -1,399 +1,283 @@
-import sys
+"""Evidence-first recruitment workspace; provider calls require authorized documents."""
+from __future__ import annotations
+
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
+from zipfile import ZipFile, BadZipFile
 
 import streamlit as st
+from config import get_gemini_api_key, get_gemini_model
 
-# Add backend folder to Python path
-BASE_DIR = Path(__file__).resolve().parent
-SRC_DIR = BASE_DIR / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+st.set_page_config(page_title="Talent Assessment | Recruitment AI", page_icon="🎯", layout="wide", initial_sidebar_state="expanded")
 
-from config import get_gemini_api_key, get_gemini_model  # noqa: E402
+STYLE = """
+<style>
+:root { --ink:#162238; --sub:#57647c; --surface:#fff; --line:#dde4ee; --accent:#5a49ca; }
+[data-testid="stAppViewContainer"],[data-testid="stHeader"] {background:#f3f6fa;}
+[data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]{max-width:1450px;padding:4.6rem 2.6rem 2.1rem}
+[data-testid="stMain"] {color:#162238;}
+[data-testid="stMain"] h1,[data-testid="stMain"] h2,[data-testid="stMain"] h3,
+[data-testid="stMain"] h4,[data-testid="stMain"] label,[data-testid="stMain"] p {color:#26354b;}
+[data-testid="stMain"] [data-testid="stCaptionContainer"],[data-testid="stMain"] [data-testid="stCaptionContainer"] *{color:#64758a!important;}
+[data-testid="stSidebar"] {background:#142039;border-right:1px solid #253550;}
+[data-testid="stSidebar"] h3,[data-testid="stSidebar"] p,[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"],[data-testid="stSidebar"] .brand {color:#e5edf9;}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"],[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {color:#b7c8df!important;opacity:1!important;}
+[data-testid="stSidebarCollapseButton"] button,[data-testid="stSidebarCollapseButton"] svg{color:#aabddd!important;}
+[data-testid="stSidebar"] hr {border-color:#34415d;}
+[data-testid="stSidebar"] [data-testid="stSidebarContent"]{padding-top:1rem;}
+.brand{display:flex;gap:11px;align-items:center;margin:.2rem 0 1.4rem}
+.brand-icon{height:44px;width:44px;border-radius:13px;background:#6b5be3;display:grid;place-items:center;font-size:20px;color:white;font-weight:800;flex-shrink:0}
+.brand-title{font-size:18px;font-weight:700;line-height:1.2;letter-spacing:-.3px}
+.brand-over{font-size:9px;font-weight:700;color:#aeb7d4;letter-spacing:1.8px;margin-top:4px}
+.sidebar-box{border:1px solid #435473;background:#1a2a47;border-radius:12px;padding:13px 14px;margin:.3rem 0 1rem}
+.sb-kicker{font-size:10px;letter-spacing:1.28px;font-weight:700;color:#aabddd;margin-bottom:7px}
+.sb-text{font-size:12px;line-height:1.5;color:#d7e2f6;overflow-wrap:anywhere}
+.dot{width:7px;height:7px;display:inline-block;border-radius:50%;margin-right:7px;background:#82d7ba;vertical-align:1px}
+.dot.amber{background:#efc26d}
+.hero{display:flex;align-items:center;gap:24px;justify-content:space-between;overflow:hidden;padding:30px 34px;background:radial-gradient(ellipse at 90% 56%,#413b99 0%,transparent 53%),linear-gradient(125deg,#222f54,#283468 69%,#352b79);color:#f7f7ff;border:1px solid #333b78;border-radius:20px;box-shadow:0 12px 34px #2b36521c;margin-bottom:8px}
+.hero-text{min-width:0;max-width:720px}
+.kicker{font-size:10px;letter-spacing:1.75px;font-weight:700;color:#c0c5ee;margin-bottom:8px}
+.hero h1{margin:0;font-weight:730;letter-spacing:-1.22px;line-height:1.12;font-size:clamp(26px,3.1vw,43px);color:#f7f7ff!important;padding:0}
+.hero p{font-size:14px;line-height:1.6;margin:10px 0 0;color:#d2daf2!important;max-width:620px}
+.hero-chip{display:inline-flex;gap:7px;align-items:center;border:1px solid #7874b8;background:#484483a0;color:#e6e3ff;font-size:10px;font-weight:650;padding:5px 9px;border-radius:999px;margin-top:16px}
+.hero-art{flex-shrink:0;max-width:270px;width:23%;height:auto}
+.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0 16px}
+.metric{background:white;border:1px solid var(--line);border-radius:13px;padding:15px 16px;min-height:105px;box-shadow:0 2px 5px #20365308}
+.metric-top{display:flex;justify-content:space-between;align-items:center;color:#61718a;font-size:11px;font-weight:650;letter-spacing:.15px}
+.metric-icon{display:grid;place-items:center;width:28px;height:28px;color:#6351cc;background:#eeebff;border-radius:8px;font-size:13px;font-weight:700}
+.metric-value{font-size:25px;font-weight:750;letter-spacing:-.8px;color:#18253c;margin-top:6px;line-height:1.25}
+.metric-meta{color:#62738a;font-size:10px;line-height:1.4;margin-top:3px}
+.step-line{display:flex;gap:12px;align-items:flex-start;margin:2px 0 12px}
+.step-num{width:35px;height:35px;border-radius:10px;background:#edeaff;display:grid;place-items:center;color:#5444bc;font-size:13px;font-weight:750;flex-shrink:0}
+.step-line h3{font-size:16px!important;line-height:1.25;margin:0!important;padding:0!important}
+.step-line p{font-size:12px;margin:4px 0 0;color:#64758a!important}
+.notice{font-size:12px;border-left:3px solid #8574e2;padding:12px 14px;background:#f0edff;color:#51428b;border-radius:8px;line-height:1.6;margin:4px 0}
+.status{border:1px solid #d6e5e2;background:#eff8f5;color:#236b55;border-radius:10px;padding:9px 12px;font-size:12px;font-weight:600;margin:4px 0}
+.flow-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:1rem 0}
+.flow-card{background:white;border:1px solid var(--line);border-radius:12px;padding:16px;min-height:145px;position:relative}
+.flow-card.manager{border-top:3px solid #268c70}.flow-card.supervisor{border-top:3px solid #6b5be3}
+.flow-count{font-size:11px;letter-spacing:1px;color:#6656cf;font-weight:700}
+.flow-role{display:block;font-size:14px;line-height:1.25;color:#1b2943;font-weight:720;margin:.6rem 0 .35rem}
+.flow-desc{font-size:11.5px;line-height:1.45;color:#5a6b84}.flow-type{font-size:9px;font-weight:700;color:#526985;letter-spacing:.7px;margin-top:9px}
+.empty-report{padding:38px 20px;background:white;border:1px dashed #b8c4d9;border-radius:13px;text-align:center}
+.empty-report h3{font-size:18px!important}.empty-report p{font-size:13px;color:#607088!important}
+[data-testid="stVerticalBlockBorderWrapper"]{background:white;border-radius:14px!important;border-color:#dce4ef!important}
+[data-testid="stFileUploaderDropzone"]{background:#f5f7fc;border:1px dashed #a5b5cf;border-radius:10px}
+[data-testid="stFileUploaderDropzone"] button{color:#334262;background:white;border:1px solid #b9c4d7;}
+[data-testid="stFileUploaderDropzoneInstructions"] small,[data-testid="stFileUploaderDropzoneInstructions"] span{color:#51627b}
+[data-testid="stBaseButton-primary"]{background:#6150cc!important;border:1px solid #6150cc!important;color:white!important;font-weight:650!important;border-radius:9px}
+[data-testid="stBaseButton-primary"]:hover{background:#4d3db3!important}
+[data-testid="stBaseButton-primary"] p{color:white!important}
+[data-testid="stBaseButton-secondary"],[data-testid="stDownloadButton"] button{background:white;color:#31405a;border:1px solid #c9d3e2;border-radius:9px}
+[data-testid="stTabs"] [role="tablist"]{gap:1.25rem;border-bottom:1px solid #d7e0ed}
+[data-testid="stTabs"] button[role="tab"]{font-weight:650;color:#697991}
+[data-testid="stTabs"] button[aria-selected="true"]{color:#5140bd}
+[data-baseweb="tab-highlight"]{background:#6150cc!important}
+[data-testid="stTextArea"] textarea{background:#f8fafc;color:#20324b;border:1px solid #ced9e6}
+@media(max-width:900px){[data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]{padding:4.3rem 1.2rem 1.8rem}.hero{padding:24px}.flow-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){[data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]{padding:4.2rem .9rem 1.4rem}.hero{padding:22px 18px;border-radius:14px}.hero-art{display:none}.hero p{font-size:12px;line-height:1.5}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.metric{padding:12px;min-height:96px}.metric-value{font-size:21px}.flow-grid{grid-template-columns:1fr 1fr;gap:9px}.flow-card{padding:11px;min-height:140px}.flow-role{font-size:12px}.flow-desc{font-size:10.5px}.metric-top{font-size:10px}[data-testid="stTabs"] [role="tablist"]{gap:.6rem}}
+</style>
+"""
 
-# Page configuration
-st.set_page_config(
-    page_title="AI Recruitment & Talent Assessment",
-    page_icon="🎯",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-# Custom CSS for modern dashboard styling
-st.markdown(
-    """
-    <style>
-    .main-header {
-        background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #1d4ed8 100%);
-        padding: 1.75rem 2rem;
-        border-radius: 14px;
-        color: #f8fafc;
-        margin-bottom: 1.5rem;
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.15);
-    }
-    .main-header h1 {
-        margin: 0;
-        font-size: 1.9rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-    }
-    .main-header p {
-        margin: 0.45rem 0 0 0;
-        color: #cbd5e1;
-        font-size: 0.98rem;
-    }
-    .metric-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        padding: 1rem 1.2rem;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-    }
-    .metric-label {
-        font-size: 0.78rem;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: #64748b;
-        font-weight: 600;
-    }
-    .metric-value {
-        font-size: 1.35rem;
-        font-weight: 700;
-        color: #0f172a;
-        margin-top: 0.25rem;
-    }
-    .stage-card {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-left: 4px solid #2563eb;
-        border-radius: 10px;
-        padding: 0.85rem 1rem;
-        margin-bottom: 0.65rem;
-    }
-    .stage-title {
-        font-weight: 700;
-        color: #0f172a;
-        font-size: 0.92rem;
-    }
-    .stage-desc {
-        color: #475569;
-        font-size: 0.82rem;
-        margin-top: 0.2rem;
-    }
-    .status-pill-ok {
-        display: inline-block;
-        padding: 0.25rem 0.65rem;
-        border-radius: 999px;
-        background: #dcfce7;
-        color: #166534;
-        font-weight: 600;
-        font-size: 0.8rem;
-    }
-    .status-pill-warn {
-        display: inline-block;
-        padding: 0.25rem 0.65rem;
-        border-radius: 999px;
-        background: #fef3c7;
-        color: #92400e;
-        font-weight: 600;
-        font-size: 0.8rem;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-# Resolve configuration
+st.markdown(STYLE, unsafe_allow_html=True)
 api_key = get_gemini_api_key()
 model_name = get_gemini_model()
 
-# Sidebar
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_DOCUMENTS = 12
+MAX_TOTAL_CHARS = 120_000
+
+
+class UploadValidationError(ValueError):
+    """Known safe input validation message."""
+
+
+def validate_upload(upload):
+    """Reject oversized/unsupported archives before parsing; filesystem uses generated names."""
+    suffix = Path(upload.name).suffix.lower()
+    if suffix not in {".pdf", ".docx"}:
+        raise UploadValidationError("Only PDF and DOCX files are supported.")
+    if upload.size <= 0 or upload.size > MAX_FILE_BYTES:
+        raise UploadValidationError("Each document must be non-empty and at most 10 MB.")
+    if suffix == ".docx":
+        try:
+            with ZipFile(upload) as archive:
+                entries = archive.infolist()
+                if len(entries) > 2000 or sum(entry.file_size for entry in entries) > 45 * 1024 * 1024:
+                    raise UploadValidationError("DOCX document is too large when unpacked.")
+        except BadZipFile as exc:
+            raise UploadValidationError("A DOCX document is invalid.") from exc
+        finally:
+            upload.seek(0)
+    return suffix
+
+
+def step(title, desc, number):
+    st.markdown(f'<div class="step-line"><span class="step-num">{number}</span><div><h3>{title}</h3><p>{desc}</p></div></div>', unsafe_allow_html=True)
+
+
+def metric(label, value, sub, icon):
+    return f'<div class="metric"><div class="metric-top">{escape(label)} <span class="metric-icon">{escape(icon)}</span></div><div class="metric-value">{escape(value)}</div><div class="metric-meta">{escape(sub)}</div></div>'
+
+
+def clear_report():
+    for key in ("final_report", "report_timestamp", "candidate_count", "jd_filename"):
+        st.session_state.pop(key, None)
+
+
+stages = [
+    ("01", "Job analyzer", "Extract role requirements and distinguish mandatory from preferred.", "Specialist", ""),
+    ("02", "Resume parser", "Build candidate profiles using documented evidence.", "Specialist", ""),
+    ("03", "Job analysis manager", "Review structure and identify incomplete information.", "Manager", "manager"),
+    ("04", "Skills matcher", "Compare job-related evidence; missing evidence is unknown.", "Specialist", ""),
+    ("05", "Interview generator", "Prepare role-related verification questions.", "Specialist", ""),
+    ("06", "Evaluation specialist", "Summarize job-related strengths and evidence gaps.", "Specialist", ""),
+    ("07", "Assessment manager", "Check consistency and remove unsupported conclusions.", "Manager", "manager"),
+    ("08", "Chief supervisor", "Prepare a complete report for independent review.", "Supervisor", "supervisor"),
+]
+
 with st.sidebar:
-    st.markdown("### ⚙️ System Status")
-    if api_key:
-        st.markdown(
-            '<span class="status-pill-ok">● Gemini API Connected</span>',
-            unsafe_allow_html=True,
-        )
-    else:
-        st.markdown(
-            '<span class="status-pill-warn">● GEMINI_API_KEY Missing</span>',
-            unsafe_allow_html=True,
-        )
-        st.info(
-            "Configure `GEMINI_API_KEY` in your environment or Streamlit Cloud Secrets "
-            "(`App Settings → Secrets`) to run assessments."
-        )
-
-    st.caption(f"**Model:** `{model_name}`")
+    st.markdown('<div class="brand"><div class="brand-icon">TA</div><div><div class="brand-title">Talent Assessment</div><div class="brand-over">RECRUITMENT AI STUDIO</div></div></div>', unsafe_allow_html=True)
+    status_text = "Key configured" if api_key else "API key required"
+    st.markdown(f'<div class="sidebar-box"><div class="sb-kicker">PROVIDER CONFIGURATION</div><div class="sb-text"><span class="dot {" " if api_key else "amber"}"></span>{status_text}</div><div class="sb-text" style="margin-top:8px">Model: {escape(model_name)}</div><div class="sb-text" style="margin-top:6px">Live provider health is checked when running an assessment.</div></div>', unsafe_allow_html=True)
+    if not api_key:
+        st.caption("Add GEMINI_API_KEY to Streamlit Secrets or your environment. Never commit credentials.")
     st.divider()
-
-    st.markdown("### 🤖 8-Agent Architecture")
-    st.markdown(
-        """
-        - **Level 0:** Chief Recruitment Supervisor
-        - **Level 1:** Job Analysis Manager, Candidate Assessment Manager
-        - **Level 2:** Job Analyzer, Resume Parser, Skills Matcher, Interview Generator, Evaluation Specialist
-        """
-    )
+    st.markdown("### Evidence workflow")
+    st.caption("01 · Upload job description")
+    st.caption("02 · Upload candidate documents")
+    st.caption("03 · Run eight sequential agents")
+    st.caption("04 · Verify and export")
     st.divider()
-    st.caption(
-        "⚖️ **Human-in-the-Loop:** This system provides evidence-based assessments only. "
-        "Final hiring decisions remain with human recruiters."
-    )
+    st.markdown("### Human review")
+    st.caption("Decision support only. Review every evidence claim against its source. Do not automatically rank, reject or select applicants.")
 
-# Hero Header
-st.markdown(
-    """
-    <div class="main-header">
-        <h1>🎯 AI Recruitment & Talent Assessment Dashboard</h1>
-        <p>Multi-agent CrewAI + Gemini pipeline for structured job analysis, candidate profiling, skills matching, and interview preparation.</p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+st.markdown("""
+<div class="hero"><div class="hero-text"><div class="kicker">TALENT OPERATIONS · EVIDENCE WORKSPACE</div>
+<h1>Better interviews.<br>Better-informed reviews.</h1>
+<p>Transform role descriptions and resumes into a structured, job-related review brief. Compare documented evidence, prepare interview questions, and keep decisions in human hands.</p>
+<div class="hero-chip"><span class="dot"></span> CrewAI · Gemini · Human reviewer</div></div>
+<svg class="hero-art" viewBox="0 0 280 172" fill="none" aria-hidden="true">
+<rect x="20" y="12" width="240" height="148" rx="16" fill="#ffffff" fill-opacity=".07" stroke="#a9b5ff" stroke-opacity=".36"/>
+<rect x="40" y="32" width="82" height="102" rx="10" fill="#e4e7ff" fill-opacity=".18" stroke="#a9b5ff" stroke-opacity=".62"/>
+<circle cx="81" cy="58" r="13" fill="#a4aaff"/><path d="M60 88q21-28 42 0v5H60Z" fill="#7e8fe4"/>
+<path d="M54 110h54m-54 10h34" stroke="#bdc5ff" stroke-linecap="round" stroke-width="4"/>
+<rect x="140" y="32" width="100" height="28" rx="7" fill="#e4e7ff" fill-opacity=".12" stroke="#a1addc" stroke-opacity=".55"/>
+<rect x="140" y="69" width="100" height="28" rx="7" fill="#e4e7ff" fill-opacity=".12" stroke="#a1addc" stroke-opacity=".55"/>
+<rect x="140" y="106" width="100" height="28" rx="7" fill="#e4e7ff" fill-opacity=".12" stroke="#a1addc" stroke-opacity=".55"/>
+<g stroke="#8bf0c4" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path d="m150 46 5 5 9-10"/><path d="m150 83 5 5 9-10"/><path d="m150 120 5 5 9-10"/></g><g stroke="#a9b5ef" stroke-width="3" stroke-linecap="round"><path d="M176 43h51m-51 7h33M176 80h51m-51 7h37M176 117h51m-51 7h29"/></g>
+</svg></div>
+""", unsafe_allow_html=True)
+st.markdown('<div class="metric-grid">' + "".join([
+    metric("Specialist system", "8 agents", "Three-tier team", "A"),
+    metric("Workflow", "8 tasks", "Sequential evidence review", "↗"),
+    metric("Document formats", "PDF / DOCX", "Text-readable files", "□"),
+    metric("Session reports", "1 ready" if "final_report" in st.session_state else "0 ready", "Current private session", "✓"),
+]) + '</div>', unsafe_allow_html=True)
 
-# Top KPI Cards
-col_m1, col_m2, col_m3, col_m4 = st.columns(4)
-with col_m1:
-    st.markdown(
-        '<div class="metric-card"><div class="metric-label">CrewAI Agents</div>'
-        '<div class="metric-value">8 Agents</div></div>',
-        unsafe_allow_html=True,
-    )
-with col_m2:
-    st.markdown(
-        '<div class="metric-card"><div class="metric-label">Workflow</div>'
-        '<div class="metric-value">8 Sequential Tasks</div></div>',
-        unsafe_allow_html=True,
-    )
-with col_m3:
-    st.markdown(
-        '<div class="metric-card"><div class="metric-label">Supported Formats</div>'
-        '<div class="metric-value">PDF & DOCX</div></div>',
-        unsafe_allow_html=True,
-    )
-with col_m4:
-    api_status_text = "Ready" if api_key else "Key Required"
-    st.markdown(
-        f'<div class="metric-card"><div class="metric-label">API Status</div>'
-        f'<div class="metric-value">{api_status_text}</div></div>',
-        unsafe_allow_html=True,
-    )
-
-st.write("")
-
-# Main Tabs
-tab_assess, tab_workflow, tab_report = st.tabs(
-    ["📄 Assessment Workspace", "🔄 Agent Workflow", "📊 Final Report"]
-)
-
-with tab_assess:
-    col_jd, col_res = st.columns(2, gap="large")
-
+assess, workflow, report = st.tabs(["Assessment workspace", "Agent workflow", "Final report"])
+with assess:
+    st.markdown("### Prepare your assessment")
+    st.caption("Add one role description and up to 12 candidate documents. Individual files may be up to 10 MB.")
+    col_jd, col_resume = st.columns(2, gap="medium")
     with col_jd:
-        st.subheader("1. Upload Job Description")
-        st.caption("Upload the target role description in PDF or DOCX format.")
-        jd_file = st.file_uploader(
-            "Job Description (PDF / DOCX)",
-            type=["pdf", "docx"],
-            key="jd_upload",
-        )
-        if jd_file is not None:
-            st.success(f"Loaded: **{jd_file.name}** ({jd_file.size:,} bytes)")
+        with st.container(border=True):
+            step("Job description", "Required role, skills and relevant expectations.", "01")
+            jd_file = st.file_uploader("Job description (PDF / DOCX)", type=["pdf", "docx"], key="jd_upload", max_upload_size=10)
+            if jd_file is not None:
+                st.caption(f"Uploaded: {jd_file.name} · {jd_file.size / 1024:,.1f} KB")
+    with col_resume:
+        with st.container(border=True):
+            step("Candidate resumes", "Documented skills and work experience.", "02")
+            resume_files = st.file_uploader("Candidate resumes (PDF / DOCX)", type=["pdf", "docx"], accept_multiple_files=True, key="resume_upload", max_upload_size=10)
+            if resume_files:
+                st.caption(f"{len(resume_files)} candidate document(s) ready")
 
-    with col_res:
-        st.subheader("2. Upload Candidate Resumes")
-        st.caption("Upload one or more candidate resumes in PDF or DOCX format.")
-        resume_files = st.file_uploader(
-            "Candidate Resumes (PDF / DOCX)",
-            type=["pdf", "docx"],
-            accept_multiple_files=True,
-            key="resume_upload",
-        )
-        if resume_files:
-            st.success(f"Loaded **{len(resume_files)}** candidate resume(s).")
-            for rf in resume_files:
-                st.caption(f"• {rf.name} ({rf.size:,} bytes)")
+    with st.container(border=True):
+        step("Review & generate", "The assessment stays in this session until you download or clear it.", "03")
+        st.markdown('<div class="notice">Only upload documents you are authorized to process. Extracted text is transmitted to the configured Gemini service for analysis. Remove sensitive identifiers and unrelated personal information. No automated hiring decision is provided.</div>', unsafe_allow_html=True)
+        authorized = st.checkbox("I have permission to process these documents and will use the output only for human review.", value=False)
+        run_clicked = st.button("Run recruitment assessment", type="primary", width="stretch")
+        if run_clicked:
+            if not api_key:
+                st.error("Gemini API key is not configured. Add GEMINI_API_KEY to Streamlit Secrets or your environment.")
+            elif jd_file is None:
+                st.error("Upload one job description.")
+            elif not resume_files:
+                st.error("Upload at least one candidate resume.")
+            elif len(resume_files) > MAX_DOCUMENTS:
+                st.error(f"Upload at most {MAX_DOCUMENTS} candidate documents per assessment.")
+            elif not authorized:
+                st.error("Confirm document processing authorization before continuing.")
+            else:
+                try:
+                    from document_reader import read_document
+                    # Use generated local filenames so untrusted upload names cannot overwrite files.
+                    with tempfile.TemporaryDirectory(prefix="talent_review_") as temp_dir:
+                        temp = Path(temp_dir)
+                        jd_path = temp / ("job" + validate_upload(jd_file))
+                        jd_path.write_bytes(jd_file.getvalue())
+                        job_text = read_document(jd_path).strip()
+                        if not job_text:
+                            raise UploadValidationError("No readable text found in the job description. Scanned documents may require OCR first.")
+                        candidate_text = []
+                        total = len(job_text)
+                        for i, resume in enumerate(resume_files, 1):
+                            path = temp / (f"candidate_{i}" + validate_upload(resume))
+                            path.write_bytes(resume.getvalue())
+                            text = read_document(path).strip()
+                            if not text:
+                                raise UploadValidationError(f"Candidate document {i} contains no readable text.")
+                            total += len(text)
+                            if total > MAX_TOTAL_CHARS:
+                                raise UploadValidationError("Combined extracted text is too long. Use shorter, role-relevant documents.")
+                            # Unique stable identifier avoids overwrite and reduces unnecessary identity exposure.
+                            candidate_text.append(f"Candidate document {i}\n{text}")
+                    from recruitment import run_recruitment
+                    with st.spinner("Running the eight-agent evidence workflow. This can take a few minutes…"):
+                        result = run_recruitment(job_text, "\n\n".join(candidate_text))
+                        final_report = str(result).strip()
+                    if not final_report:
+                        raise ValueError("The assessment returned no report. Try again.")
+                    st.session_state.update(final_report=final_report, report_timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), candidate_count=len(candidate_text), jd_filename=Path(jd_file.name).name)
+                    st.success("Assessment complete. Open Final report to verify and download it.")
+                except UploadValidationError as error:
+                    st.error(str(error))
+                except ValueError:
+                    # Only known validation messages are shown; provider errors may contain private data.
+                    st.error("The documents could not be processed. Check file validity, permissions, readable text and length.")
+                except Exception:
+                    st.error("Assessment could not be completed. Check provider configuration, model access and quota, then retry. No private document contents or credentials have been displayed.")
+        if "final_report" in st.session_state:
+            st.caption("A completed report is available in the Final report tab.")
 
-    st.divider()
+with workflow:
+    st.markdown("### Eight-step recruitment workflow")
+    st.caption("The existing sequential CrewAI pipeline passes prior outputs to the next relevant specialist or manager. This diagram describes configured steps, not live task progress.")
+    st.markdown('<div class="flow-grid">' + "".join(
+        f'<div class="flow-card {css}"><span class="flow-count">STEP {num}</span><span class="flow-role">{role}</span><div class="flow-desc">{desc}</div><div class="flow-type">{tier.upper()}</div></div>' for num, role, desc, tier, css in stages
+    ) + '</div>', unsafe_allow_html=True)
+    st.markdown('<div class="notice">Independent human verification matters at every stage. The workflow cannot determine whether missing resume evidence means a skill is absent, and does not replace a structured interview.</div>', unsafe_allow_html=True)
 
-    run_clicked = st.button(
-        "🚀 Run Recruitment Assessment",
-        type="primary",
-        use_container_width=True,
-    )
-
-    if run_clicked:
-        if not api_key:
-            st.error(
-                "GEMINI_API_KEY is not configured. Please add it to your environment "
-                "or Streamlit Cloud Secrets before running an assessment."
-            )
-        elif jd_file is None:
-            st.error("Please upload a job description.")
-        elif not resume_files:
-            st.error("Please upload at least one candidate resume.")
-        else:
-            try:
-                from document_reader import read_document
-                from recruitment import run_recruitment
-
-                with tempfile.TemporaryDirectory() as temp_dir:
-                    temp_dir_path = Path(temp_dir)
-
-                    # Save and read job description
-                    jd_path = temp_dir_path / jd_file.name
-                    jd_path.write_bytes(jd_file.getvalue())
-                    job_description_text = read_document(jd_path)
-
-                    # Read candidate resumes
-                    candidate_resumes = {}
-                    for resume in resume_files:
-                        resume_path = temp_dir_path / resume.name
-                        resume_path.write_bytes(resume.getvalue())
-                        candidate_name = Path(resume.name).stem
-                        candidate_resumes[candidate_name] = read_document(resume_path)
-
-                    # Combine candidate resume text
-                    candidate_resume_text = ""
-                    for name, resume_text in candidate_resumes.items():
-                        candidate_resume_text += f"\n\nCandidate: {name}\n{resume_text}"
-
-                    if not job_description_text.strip():
-                        st.error("No readable text found in the job description.")
-                    elif any(not text.strip() for text in candidate_resumes.values()):
-                        st.error("At least one resume contains no readable text.")
-                    else:
-                        with st.spinner(
-                            "Running 8-agent sequential recruitment assessment... This may take a minute."
-                        ):
-                            result = run_recruitment(
-                                job_description_text,
-                                candidate_resume_text,
-                            )
-
-                        final_report = str(result)
-                        st.session_state["final_report"] = final_report
-                        st.session_state["report_timestamp"] = datetime.now().strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        )
-                        st.session_state["candidate_count"] = len(candidate_resumes)
-                        st.session_state["jd_filename"] = jd_file.name
-
-                        st.success(
-                            "Recruitment assessment completed! View the results in the **📊 Final Report** tab."
-                        )
-
-            except Exception as error:
-                st.error(f"An error occurred: {error}")
-
-with tab_workflow:
-    st.subheader("8-Agent Sequential Recruitment Pipeline")
-    st.caption(
-        "Each task runs sequentially, passing structured context to downstream specialists and managers."
-    )
-
-    workflow_svg = """
-    <div style="overflow-x:auto; padding: 0.5rem 0;">
-      <svg width="960" height="170" viewBox="0 0 960 170" xmlns="http://www.w3.org/2000/svg" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;">
-        <defs>
-          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
-          </marker>
-        </defs>
-        <!-- Row 1: Tasks 1-4 -->
-        <rect x="10" y="15" width="200" height="54" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
-        <text x="110" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">1. Job Analyzer</text>
-        <text x="110" y="55" text-anchor="middle" font-size="10" fill="#475569">Extract JD requirements</text>
-
-        <line x1="210" y1="42" x2="245" y2="42" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="250" y="15" width="200" height="54" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
-        <text x="350" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">2. Resume Parser</text>
-        <text x="350" y="55" text-anchor="middle" font-size="10" fill="#475569">Extract candidate profiles</text>
-
-        <line x1="450" y1="42" x2="485" y2="42" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="490" y="15" width="200" height="54" rx="10" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.5"/>
-        <text x="590" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="#14532d">3. Job Analysis Manager</text>
-        <text x="590" y="55" text-anchor="middle" font-size="10" fill="#475569">Verify &amp; structure inputs</text>
-
-        <line x1="690" y1="42" x2="725" y2="42" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="730" y="15" width="210" height="54" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
-        <text x="835" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">4. Skills Matcher</text>
-        <text x="835" y="55" text-anchor="middle" font-size="10" fill="#475569">Compare skills &amp; evidence</text>
-
-        <!-- Connector down -->
-        <path d="M 835 69 L 835 88 L 110 88 L 110 102" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <!-- Row 2: Tasks 5-8 -->
-        <rect x="10" y="105" width="200" height="54" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
-        <text x="110" y="128" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">5. Interview Generator</text>
-        <text x="110" y="145" text-anchor="middle" font-size="10" fill="#475569">Targeted questions</text>
-
-        <line x1="210" y1="132" x2="245" y2="132" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="250" y="105" width="200" height="54" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
-        <text x="350" y="128" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">6. Evaluation Specialist</text>
-        <text x="350" y="145" text-anchor="middle" font-size="10" fill="#475569">Evidence-based summary</text>
-
-        <line x1="450" y1="132" x2="485" y2="132" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="490" y="105" width="200" height="54" rx="10" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.5"/>
-        <text x="590" y="128" text-anchor="middle" font-size="12" font-weight="700" fill="#14532d">7. Assessment Manager</text>
-        <text x="590" y="145" text-anchor="middle" font-size="10" fill="#475569">Quality &amp; consistency check</text>
-
-        <line x1="690" y1="132" x2="725" y2="132" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="730" y="105" width="210" height="54" rx="10" fill="#faf5ff" stroke="#9333ea" stroke-width="1.5"/>
-        <text x="835" y="128" text-anchor="middle" font-size="12" font-weight="700" fill="#581c87">8. Chief Supervisor</text>
-        <text x="835" y="145" text-anchor="middle" font-size="10" fill="#475569">Final report for human review</text>
-      </svg>
-    </div>
-    """
-    st.markdown(workflow_svg, unsafe_allow_html=True)
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown(
-            '<div class="stage-card"><div class="stage-title">Department 1: Job & Resume Analysis</div>'
-            '<div class="stage-desc">Job Analyzer, Resume Parser, and Job Analysis Manager extract and validate structured requirements and candidate profiles.</div></div>',
-            unsafe_allow_html=True,
-        )
-    with c2:
-        st.markdown(
-            '<div class="stage-card"><div class="stage-title">Department 2: Candidate Assessment & Reporting</div>'
-            '<div class="stage-desc">Skills Matcher, Interview Generator, Evaluation Specialist, Assessment Manager, and Chief Supervisor compile the final report.</div></div>',
-            unsafe_allow_html=True,
-        )
-
-with tab_report:
+with report:
     if "final_report" in st.session_state:
-        st.subheader("Final Recruitment Assessment Report")
-        meta_col1, meta_col2, meta_col3 = st.columns(3)
-        meta_col1.metric("Job Description", st.session_state.get("jd_filename", "N/A"))
-        meta_col2.metric("Candidates Assessed", st.session_state.get("candidate_count", 0))
-        meta_col3.metric("Generated At", st.session_state.get("report_timestamp", "N/A"))
-
-        st.markdown("---")
-        st.markdown(st.session_state["final_report"])
-
-        st.download_button(
-            label="⬇️ Download Recruitment Report (.txt)",
-            data=st.session_state["final_report"],
-            file_name="Final_Recruitment_Report.txt",
-            mime="text/plain",
-            type="primary",
-        )
+        st.markdown("### Final assessment brief")
+        st.caption("AI-generated draft · verify against the job description and source documents before use.")
+        left, middle, right = st.columns(3)
+        left.metric("Candidate documents", st.session_state.get("candidate_count", 0))
+        middle.metric("Status", "Draft for review")
+        right.caption(f"Generated: {st.session_state.get('report_timestamp', 'Unknown')}")
+        st.caption(f"Job file: {st.session_state.get('jd_filename', 'Unknown')}")
+        # Plain text rendering prevents remote image or HTML injection via model output.
+        st.text_area("Report preview", value=st.session_state["final_report"], height=420, disabled=True)
+        a, b = st.columns(2)
+        a.download_button("Download report (.txt)", st.session_state["final_report"], file_name="Final_Recruitment_Report.txt", mime="text/plain", type="primary", width="stretch")
+        b.button("Clear report from session", on_click=clear_report, width="stretch")
     else:
-        st.info(
-            "No assessment report generated yet. Upload a job description and candidate resumes "
-            "in the **📄 Assessment Workspace** tab and click **Run Recruitment Assessment**."
-        )
+        st.markdown('<div class="empty-report"><h3>No assessment report yet</h3><p>Upload authorized role and candidate documents, then run the assessment in the workspace.</p></div>', unsafe_allow_html=True)
 
 st.divider()
-st.caption("AI-assisted assessment system. Final recruitment decisions remain with human recruiters.")
+st.caption("Recruitment AI Studio · Evidence support, never automated selection. Configure access controls before using this application with real candidate data.")

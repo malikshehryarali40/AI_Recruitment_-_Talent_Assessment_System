@@ -19,13 +19,11 @@ AI_Recruitment_Streamlit_Deploy/
 ├── app.py
 ├── requirements.txt
 ├── README.md
-└── src/
-    ├── __init__.py
-    ├── config.py
-    ├── document_reader.py
-    ├── agents.py
-    ├── tasks.py
-    └── recruitment.py
+├── config.py
+├── document_reader.py
+├── agents.py
+├── tasks.py
+└── recruitment.py
 ```
 
 ## Run locally
@@ -71,7 +69,8 @@ AI_Recruitment_Streamlit_Deploy/
 Never upload your API key, candidate resumes, personal candidate data, generated assessment records, or `.streamlit/secrets.toml` to a public GitHub repository. Use a private repository where appropriate.
 
 ## Important notes
-- The app processes uploaded documents temporarily and does not provide a persistent candidate database.
+- The redesigned workspace processes PDF/DOCX files temporarily, supports up to 12 resumes (10 MB each), and stores only the review brief in the current Streamlit session. Scanned or encrypted PDFs require an accessible text version.
+- Only send documents that you are authorized to process with Gemini. Remove sensitive and unrelated personal information. Candidate document identifiers are unique; missing evidence is not evidence of a missing skill.
 - Streamlit Community Cloud local files should not be treated as permanent storage.
 - Anyone who can access an unrestricted public app may be able to submit documents and consume your Gemini API quota. Add suitable access controls before sharing it widely.
 - The report is decision support only. A human recruiter must verify the evidence and make all hiring decisions.
